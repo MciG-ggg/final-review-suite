@@ -1,0 +1,4 @@
+interface:
+  display_name: "Exam Paper LaTeX"
+  short_description: "Generate exams from course materials"
+  default_prompt: "Use $exam-paper-latex to create an exam PDF from courseware, exam requirements, and a LaTeX template."
