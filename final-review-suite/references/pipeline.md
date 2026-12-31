@@ -1,8 +1,12 @@
 # Pipeline Details
 
+> 路径约定：`<SKILL_ROOT>` = 本 skill（`final-review-suite/`）目录；所有
+> `../<skill>/...` 都相对它解析，不写死安装前缀。兄弟 skill 必须与本 skill
+> 平级装在同一个 skills 根。
+>
 > 内部 legs 对模型不可见（`disable-model-invocation: true`），直接按路径读取：
-> - handbook：`~/.agents/skills/open-book-exam-handbook/SKILL.md`
-> - exam：`~/.agents/skills/exam-paper-latex/SKILL.md`
+> - handbook：`<SKILL_ROOT>/../open-book-exam-handbook/SKILL.md`
+> - exam：`<SKILL_ROOT>/../exam-paper-latex/SKILL.md`
 
 ## 工作流编号
 
@@ -10,20 +14,22 @@
 |---|---|---|---|---|
 | 1 | 建工作目录 | `bash mkdir` | 课程材料路径 | 对应课程文件夹下的 `期末复习-YYYYMMDD/{sources,build,handbook}`（材料来自 `~/Documents/School/课程/<课程>/` 时放课程文件夹内） |
 | 2 | 拷贝材料 | `cp` 或 `ln -s` | 材料文件夹 | `sources/` |
-| 3 | 抽取文本（共用一次） | `open-book-index/scripts/extract_materials.py` | `sources/` | `build/extraction.json` |
+| 3 | 抽取文本（共用一次） | `<SKILL_ROOT>/../open-book-index/scripts/extract_materials.py` | `sources/` | `build/extraction.json` |
+| 3b | 初始化覆盖账本 | `<SKILL_ROOT>/scripts/validate_coverage.py --init` | `sources/` 页清单 | `build/coverage.csv`（空壳，写作时回填） |
 | 4 | 记录考情与口径 | 用户输入 / 录音笔记 | 用户/老师提示 | `build/priorities.md` |
 | 5 | 分章提取考纲 | `open-book-exam-handbook` | `sources/` + `build/extraction.json` + `build/priorities.md` | `handbook/parts/chN.md`、`chN.quick.md` |
 | 6 | 抽手册原图 | `open-book-exam-handbook`（PyMuPDF 页面导出） | `sources/*.pdf` | `handbook/ppt_figs/chNN_pMM.png` |
 | 7 | 装配手册 + 构建 PDF | `open-book-exam-handbook/scripts/build_pdf.sh` | `handbook/parts/*` | `handbook/<课程名>开卷考场实战手册.md` + `_A4打印版.pdf`（终态移到顶层） |
 | 8 | 写试卷蓝图 | `exam-paper-latex` + blueprint 模板 | `build/extraction.json` + `build/priorities.md` | `build/blueprint.md` |
 | 9 | 写题目 + 答案 | `exam-paper-latex` | 蓝图 | `exam.tex`, `answer-key.tex` |
-| 10 | 抽题目图 | `exam-paper-latex/scripts/extract_figure.py` | PPT/PDF/URL | `build/figures/题目-*` |
+| 10 | 抽题目图 | `review-notes-pdf/scripts/extract_figure.py` | PPT/PDF/URL | `build/figures/题目-*` |
 | 11 | 编译试卷 | `latexmk -xelatex` 或 `xelatex` × 2 | `exam.tex` | `exam.pdf`（终态改名 `<课程名>开卷考场实战手册_试卷.pdf`） |
 | 12 | 编译答案 | 同上 | `answer-key.tex` | `answer-key.pdf`（终态改名 `<课程名>开卷考场实战手册_试卷答案.pdf`） |
 | 13 | 整理交付目录 | `bash mv/sed` | 全部产物 | 顶层 4 个交付文件 + `中间文件/` |
+| 14 | 校验账本 + 断言核验 | `validate_coverage.py` / `sample_claims.py` / review 子代理 | `coverage.csv`、`claims.jsonl` | `claims-review.md` + 全部 `confirmed`/`wrong` 已闭环 |
 
 **blog 讲义不在本套件内**：需要 blog 讲义时单独使用 `review-notes-pdf`。
-`exam-paper-latex/scripts/extract_figure.py` 作为抽图工具被试卷腿使用。
+`review-notes-pdf/scripts/extract_figure.py` 仍作为抽图工具被试卷腿复用。
 
 **按需裁腿**：用户只要其中一件，直接走对应 skill，不走 suite；
 用户说“全套”默认 handbook + exam 都跑；只点名其一则跳过另一腿。
@@ -31,7 +37,7 @@
 ## 阶段 3: 抽取（共享）
 
 ```bash
-python3 ~/.agents/skills/open-book-index/scripts/extract_materials.py \
+python3 <SKILL_ROOT>/../open-book-index/scripts/extract_materials.py \
     --input 期末复习-YYYYMMDD/sources \
     --output-workdir 期末复习-YYYYMMDD/build
 ```
@@ -39,6 +45,37 @@ python3 ~/.agents/skills/open-book-index/scripts/extract_materials.py \
 **只跑一次**。handbook 与 exam 共用同一份 `extraction.json`。不要为每条腿单独抽取。
 输出结构是 `materials.json` / `summary.json` / `extracted_text/` / `converted/`；
 后续引用时按实际产出填写，不要硬写文件名。
+
+## 阶段 3b: 覆盖账本（一页一行）
+
+```bash
+python3 <SKILL_ROOT>/scripts/validate_coverage.py --workdir 期末复习-YYYYMMDD --init
+# 写作过程中回填 build/coverage.csv；交付前：
+python3 <SKILL_ROOT>/scripts/validate_coverage.py --workdir 期末复习-YYYYMMDD   # 必须 exit 0
+```
+
+- 列：`file,page,status,covered_in,note`；`status` ∈ `covered|duplicate|administrative|blank`。
+- `covered`/`duplicate` 必填 `covered_in`；`duplicate` 写 `<file>:<page>` 并指向一个 `covered` 行。
+- 分章执行子代理汇报自己用掉的页（`file:page`），由主代理（或子代理直接改 CSV）标成
+  `covered`/`duplicate`/`administrative`/`blank` 落盘；试卷引用到的页 `note` 记题号。
+- PDF 用 PyMuPDF 或 `pdfinfo` 计页，pptx 按 slide 计页；docx 等用 `--page-counts counts.json` 补。
+
+## 断言账本 `build/claims.jsonl`
+
+写作时每条硬事实（语法/指令格式、寄存器地址、位域、公式、数值、图注、题解结论）记一行：
+
+```json
+{"id":"ch3-012","chapter":"3","class":"A","claim":"[R1,#4]! 先改 R1 再访存","file":"第3章 ARM的指令系统.pdf","page":24,"support":"supported","quote":"源页原文","review":"pending"}
+```
+
+```bash
+python3 <SKILL_ROOT>/scripts/sample_claims.py --workdir 期末复习-YYYYMMDD --check     # schema
+python3 <SKILL_ROOT>/scripts/sample_claims.py --workdir 期末复习-YYYYMMDD            # → build/claims-review.md
+```
+
+抽样规则：全部 A 类 + 每章 B 类按固定种子（默认 `20261227`）抽 10%（向上取整，至少 1 条）。
+review 子代理逐条回 `sources/` 原页复读并改 `review` 字段；`wrong` 必须附源页原文并回改。
+典型反例：手册里写出课件不存在的 ARM 语法 `[Rn,Rm,#off]!`——靠回原页就能拦住。
 
 ## 阶段 4: 考情
 
@@ -59,8 +96,8 @@ handbook 与 exam 两条腿都读这个文件。若用户未提供，按课件�
 
 ## 阶段 5 / 6 / 7: 开卷手册腿（open-book-exam-handbook）
 
-先读 `~/.agents/skills/open-book-exam-handbook/SKILL.md` 和
-`~/.agents/skills/open-book-exam-handbook/references/extraction-brief.md`。
+先读 `<SKILL_ROOT>/../open-book-exam-handbook/SKILL.md` 和
+`<SKILL_ROOT>/../open-book-exam-handbook/references/extraction-brief.md`。
 核心约束：
 
 - 手册完全自包含：寄存器地址、位域、公式、代码、例题都在正文；
@@ -74,7 +111,7 @@ handbook 与 exam 两条腿都读这个文件。若用户未提供，按课件�
 
 ```bash
 cd 期末复习-YYYYMMDD
-~/.agents/skills/open-book-exam-handbook/scripts/build_pdf.sh \
+<SKILL_ROOT>/../open-book-exam-handbook/scripts/build_pdf.sh \
   "handbook/<课程名>开卷考场实战手册.md" \
   "handbook/<课程名>开卷考场实战手册_A4打印版.pdf" \
   "<课程名> · 开卷考场实战手册"
@@ -93,7 +130,7 @@ pdfinfo handbook/<课程名>开卷考场实战手册_A4打印版.pdf | grep -E '
 
 ## 阶段 8 / 9 / 10 / 11 / 12: 试卷腿（exam-paper-latex）
 
-按 `~/.agents/skills/exam-paper-latex/SKILL.md` 推荐命令：
+按 `<SKILL_ROOT>/../exam-paper-latex/SKILL.md` 推荐命令：
 
 ```bash
 cd 期末复习-YYYYMMDD
@@ -153,6 +190,10 @@ sed -i '' 's#](ppt_figs/#](中间文件/handbook/ppt_figs/#g' "${base}.md"
   子代理任务写全 skill 绝对路径、workdir、输入输出路径、命名与交付结构。
 - 交付后每门课派只读 review 子代理（内容正确性 + PDF 版式）。review 输出按
   BLOCKER / MAJOR / MINOR 分级，附文件+行号/页码、证据与修法。
+- review 任务书必须包含：跑 `sample_claims.py` 生成 `build/claims-review.md`，
+  对全部 A 类 + 抽中的 B 类逐条回 `sources/<file>:<page>` 复读并把 `review`
+  改为 `confirmed|wrong|unverifiable`（`wrong` 附源页原文与需改位置）；
+  同时跑 `validate_coverage.py` 并回报未覆盖页。
 - 原执行子代理负责修复并重编，主代理做最终验收。`reviewer` 配额/失败时改用
   默认 `task` 子代理，不能跳过 review。
 
@@ -166,6 +207,9 @@ sed -i '' 's#](ppt_figs/#](中间文件/handbook/ppt_figs/#g' "${base}.md"
 | 阶段 10 单图失败 | 该图占位 `\fbox{图源失败: ...}`，继续其他 |
 | 阶段 11 编译失败 | 优先检查用户提供的模板兼容性 |
 | 某章内容不足 | 手册按 priorities 决定是否保留并报告 |
+| `validate_coverage.py` 报缺页 | 回 `sources/` 补读该页并分类；确为空白/附录用 `blank`/`administrative` |
+| 无 PyMuPDF 且 `pdfinfo` 失败 | 用 `--page-counts counts.json` 手填每文件页数 |
+| 某断言 `review=wrong` | 以源页原文为准回改手册/试卷/答案，重编 PDF，重跑两条校验 |
 
 ## 验证清单（交付前过一遍）
 
@@ -182,4 +226,8 @@ sed -i '' 's#](ppt_figs/#](中间文件/handbook/ppt_figs/#g' "${base}.md"
 - [ ] 答案卷 PDF 每题有完整解答（不只是字母），题号与试卷 1:1
 - [ ] PDF 时间戳晚于对应 `.tex`；构建日志无 `Missing character` / `Overfull`
 - [ ] 各 PDF 首页和含图/表页都肉眼检查过
+- [ ] `validate_coverage.py` 退出码 0；`coverage.csv` 每页一行、无未分类页
+- [ ] `claims.jsonl` schema 校验通过；A 类全查 + B 类每章 10% 抽样已回原页复读，
+      `claims-review.md` 中无 `pending`，`wrong` 已回改并重编
 - [ ] 内容 review 与 PDF 版式 review 已完成，BLOCKER/MAJOR 全部修复并复验
+- [ ] SKILL.md / 脚本 / 子代理任务书中没有写死本机技能绝对路径
